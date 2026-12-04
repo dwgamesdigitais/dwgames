@@ -731,3 +731,81 @@ $(document).ready(function(){
 
 });
 
+
+// Remove os dados antigos de identificação exibidos pela plataforma.
+// Executa em todas as páginas que carregam este arquivo, inclusive após AJAX.
+(function () {
+    'use strict';
+
+    var padroes = [
+        /Avenida\s+Dom\s+Lu[ií]s\s*,?\s*300\s*,?\s*CEP\s*:?\s*60160\s*[-–—]?\s*196\s*[-–—,]?\s*Aldeota\s*[-–—,]?\s*Fortaleza/gi,
+        /(?:©\s*2026\s*)?(?:61\s*\.\s*662\s*\.\s*160\s*)?JANDERSON\s+DIAS\s+VIDAL\s+REGO(?:\s*[-–—,|]?\s*CNPJ\s*:?\s*61\s*\.?\s*662\s*\.?\s*160\s*\/?\s*0001\s*[-–—]?\s*90)?/gi,
+        /(?:CNPJ\s*:?\s*)?61\s*\.?\s*662\s*\.?\s*160\s*\/?\s*0001\s*[-–—]?\s*90/gi
+    ];
+
+    function removerDados() {
+        if (!document.body) return;
+
+        // Mapeia o texto de volta aos seus nós para preservar links, ícones e HTML.
+        var walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT, {
+            acceptNode: function (node) {
+                var parent = node.parentElement;
+                return parent && !parent.closest('script, style, noscript, template, textarea, input, select, [contenteditable], svg') && node.data.trim()
+                    ? NodeFilter.FILTER_ACCEPT : NodeFilter.FILTER_REJECT;
+            }
+        });
+        var nodes = [], chunks = [], length = 0, node;
+        while ((node = walker.nextNode())) {
+            if (chunks.length) { chunks.push(' '); length++; }
+            nodes.push({ node: node, start: length, end: length + node.data.length });
+            chunks.push(node.data);
+            length += node.data.length;
+        }
+        var text = chunks.join(''), ranges = [];
+        padroes.forEach(function (pattern) {
+            pattern.lastIndex = 0;
+            var match;
+            while ((match = pattern.exec(text))) {
+                ranges.push([match.index, match.index + match[0].length]);
+            }
+        });
+        if (!ranges.length) return;
+        ranges.sort(function (a, b) { return a[0] - b[0]; });
+        var merged = [];
+        ranges.forEach(function (range) {
+            var last = merged[merged.length - 1];
+            if (last && range[0] <= last[1]) last[1] = Math.max(last[1], range[1]);
+            else merged.push(range);
+        });
+        var index = 0;
+        nodes.forEach(function (entry) {
+            while (index < merged.length && merged[index][1] <= entry.start) index++;
+            var original = entry.node.data, updated = '', cursor = 0;
+            for (var j = index; j < merged.length && merged[j][0] < entry.end; j++) {
+                var start = Math.max(0, merged[j][0] - entry.start);
+                var end = Math.min(original.length, merged[j][1] - entry.start);
+                updated += original.slice(cursor, start);
+                cursor = end;
+            }
+            updated += original.slice(cursor);
+            if (updated !== original) entry.node.data = updated;
+        });
+    }
+
+    function iniciar() {
+        removerDados();
+        var pending = false;
+        var observer = new MutationObserver(function () {
+            if (pending) return;
+            pending = true;
+            requestAnimationFrame(function () {
+                pending = false;
+                removerDados();
+            });
+        });
+        observer.observe(document.body, { childList: true, subtree: true, characterData: true });
+    }
+
+    if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', iniciar, { once: true });
+    else iniciar();
+})();
